@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="es">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Toy lattice 2D (retículos) - demo</title>
+    <style>
+        body {
+            font-family: system-ui, sans-serif;
+            margin: 16px;
+        }
+
+        canvas {
+            border: 1px solid #ccc;
+            border-radius: 8px;
+        }
+
+        .row {
+            display: flex;
+            gap: 16px;
+            flex-wrap: wrap;
+            align-items: flex-start;
+        }
+
+        .panel {
+            max-width: 520px;
+        }
+
+        label {
+            display: block;
+            margin-top: 8px;
+        }
+
+        input[type="range"] {
+            width: 260px;
+        }
+
+        code {
+            background: #f6f6f6;
+            padding: 2px 6px;
+            border-radius: 6px;
+        }
+    </style>
+</head>
+
+<body>
+    <h2>Toy lattice 2D: cifrar = punto del retículo + ruido</h2>
+    <p>
+        Mensaje <code>m=(i,j)</code> → <code>p = i·b1 + j·b2</code> (punto del retículo) →
+        <code>c = p + ruido</code>. Para “descifrar” buscamos el punto del retículo más cercano a <code>c</code>.
+    </p>
+
+    <div class="row">
+        <div class="panel">
+            <canvas id="cv" width="520" height="520"></canvas>
+
+            <label>Ruido X: <span id="nxv"></span>
+                <input id="nx" type="range" min="-2" max="2" step="0.1" value="0.9">
+            </label>
+
+            <label>Ruido Y: <span id="nyv"></span>
+                <input id="ny" type="range" min="-2" max="2" step="0.1" value="-0.6">
+            </label>
+
+            <button id="rand">Mensaje aleatorio</button>
+        </div>
+
+        <div class="panel">
+            <h3>Parámetros</h3>
+            <div>Base: <code>b1=(4,1)</code>, <code>b2=(1,3)</code></div>
+            <div>Mensaje actual: <code id="mshow"></code></div>
+            <div>Punto del retículo p: <code id="pshow"></code></div>
+            <div>Cifrado c=p+ruido: <code id="cshow"></code></div>
+            <div>Decodificado m̂: <code id="mhatshow"></code></div>
+            <div>¿Correcto?: <code id="okshow"></code></div>
+
+            <p style="margin-top:12px;">
+                Nota: aquí “descifrar” es fuerza bruta en 2D (probamos muchos (i,j)).
+                En dimensiones reales esto se vuelve duro y ahí aparece la seguridad.
+            </p>
+        </div>
+    </div>
+
+    <script>
+        (() => {
+            const canvas = document.getElementById("cv");
+            const ctx = canvas.getContext("2d");
+
+            // Base
+            const b1 = { x: 4, y: 1 };
+            const b2 = { x: 1, y: 3 };
+
+            // Vista
+            const W = canvas.width, H = canvas.height;
+            const scale = 35;            // px por unidad
+            const center = { x: W / 2, y: H / 2 };
+
+            function toScreen(p) {
+                return {
+                    x: center.x + p.x * scale,
+                    y: center.y - p.y * scale
+                };
+            }
+
+            function add(a, b) { return { x: a.x + b.x, y: a.y + b.y }; }
+            function sub(a, b) { return { x: a.x - b.x, y: a.y - b.y }; }
+            function mul(a, k) { return { x: a.x * k, y: a.y * k }; }
+            function norm2(v) { return v.x * v.x + v.y * v.y; }
+
+            function latticePoint(i, j) {
+                return add(mul(b1, i), mul(b2, j));
+            }
+
+            // mensaje inicial
+            let m = { i: 2, j: -1 };
+
+            const nx = document.getElementById("nx");
+            const ny = document.getElementById("ny");
+            const nxv = document.getElementById("nxv");
+            const nyv = document.getElementById("nyv");
+
+            const mshow = document.getElementById("mshow");
+            const pshow = document.getElementById("pshow");
+            const cshow = document.getElementById("cshow");
+            const mhatshow = document.getElementById("mhatshow");
+            const okshow = document.getElementById("okshow");
+
+            function bruteForceDecode(c, r = 8) {
+                let best = null;
+                for (let i = -r; i <= r; i++) {
+                    for (let j = -r; j <= r; j++) {
+                        const p = latticePoint(i, j);
+                        const d2 = norm2(sub(p, c));
+                        if (best === null || d2 < best.d2) {
+                            best = { i, j, p, d2 };
+                        }
+                    }
+                }
+                return best;
+            }
+
+            function drawArrow(from, vec, label) {
+                const a = toScreen(from);
+                const b = toScreen(add(from, vec));
+                ctx.beginPath();
+                ctx.moveTo(a.x, a.y);
+                ctx.lineTo(b.x, b.y);
+                ctx.stroke();
+
+                // punta simple
+                const ang = Math.atan2(a.y - b.y, b.x - a.x);
+                const head = 10;
+                ctx.beginPath();
+                ctx.moveTo(b.x, b.y);
+                ctx.lineTo(b.x - head * Math.cos(ang - 0.35), b.y + head * Math.sin(ang - 0.35));
+                ctx.lineTo(b.x - head * Math.cos(ang + 0.35), b.y + head * Math.sin(ang + 0.35));
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.fillText(label, b.x + 6, b.y - 6);
+            }
+
+            function render() {
+                const noise = { x: parseFloat(nx.value), y: parseFloat(ny.value) };
+                nxv.textContent = noise.x.toFixed(1);
+                nyv.textContent = noise.y.toFixed(1);
+
+                const p = latticePoint(m.i, m.j);
+                const c = add(p, noise);
+                const dec = bruteForceDecode(c, 10);
+
+                // UI textos
+                mshow.textContent = `(${m.i}, ${m.j})`;
+                pshow.textContent = `(${p.x.toFixed(2)}, ${p.y.toFixed(2)})`;
+                cshow.textContent = `(${c.x.toFixed(2)}, ${c.y.toFixed(2)})`;
+                mhatshow.textContent = `(${dec.i}, ${dec.j})`;
+                okshow.textContent = (dec.i === m.i && dec.j === m.j) ? "sí" : "no";
+
+                // limpiar
+                ctx.clearRect(0, 0, W, H);
+
+                // ejes
+                ctx.globalAlpha = 0.3;
+                ctx.beginPath();
+                ctx.moveTo(0, center.y);
+                ctx.lineTo(W, center.y);
+                ctx.moveTo(center.x, 0);
+                ctx.lineTo(center.x, H);
+                ctx.stroke();
+                ctx.globalAlpha = 1.0;
+
+                // puntos del retículo
+                ctx.globalAlpha = 0.75;
+                for (let i = -10; i <= 10; i++) {
+                    for (let j = -10; j <= 10; j++) {
+                        const lp = latticePoint(i, j);
+                        const s = toScreen(lp);
+                        ctx.beginPath();
+                        ctx.arc(s.x, s.y, 2.2, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+                ctx.globalAlpha = 1.0;
+
+                // base
+                ctx.save();
+                ctx.lineWidth = 2;
+                drawArrow({ x: 0, y: 0 }, b1, "b1");
+                drawArrow({ x: 0, y: 0 }, b2, "b2");
+                ctx.restore();
+
+                // dibujar p, c, p_hat
+                function drawPoint(pt, r, text) {
+                    const s = toScreen(pt);
+                    ctx.beginPath();
+                    ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillText(text, s.x + 8, s.y - 8);
+                }
+
+                // p
+                ctx.save();
+                ctx.fillText("Leyenda: p (mensaje), c (cifrado), p̂ (decodificado)", 10, 18);
+                ctx.restore();
+
+                // p (círculo)
+                ctx.save();
+                ctx.fillStyle = "#000";
+                drawPoint(p, 6, "p");
+                ctx.restore();
+
+                // c (cruz)
+                const cs = toScreen(c);
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(cs.x - 7, cs.y - 7); ctx.lineTo(cs.x + 7, cs.y + 7);
+                ctx.moveTo(cs.x - 7, cs.y + 7); ctx.lineTo(cs.x + 7, cs.y - 7);
+                ctx.stroke();
+                ctx.fillText("c", cs.x + 8, cs.y - 8);
+                ctx.restore();
+
+                // p_hat (cuadrado)
+                const ph = dec.p;
+                const phs = toScreen(ph);
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(phs.x - 6, phs.y - 6, 12, 12);
+                ctx.stroke();
+                ctx.fillText("p̂", phs.x + 8, phs.y - 8);
+                ctx.restore();
+
+                // línea desde c al punto más cercano
+                ctx.save();
+                ctx.globalAlpha = 0.5;
+                ctx.beginPath();
+                ctx.moveTo(cs.x, cs.y);
+                ctx.lineTo(phs.x, phs.y);
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            nx.addEventListener("input", render);
+            ny.addEventListener("input", render);
+
+            document.getElementById("rand").addEventListener("click", () => {
+                // mensaje aleatorio pequeño
+                m = {
+                    i: Math.floor(Math.random() * 9) - 4,
+                    j: Math.floor(Math.random() * 9) - 4
+                };
+                render();
+            });
+
+            render();
+        })();
+    </script>
+</body>
+
+</html>
